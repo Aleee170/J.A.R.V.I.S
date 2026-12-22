@@ -25,7 +25,7 @@ jobs:
           android {
               namespace 'com.jarvis'
               compileSdk 34
-              defaultConfig { applicationId 'com.jarvis'; minSdk 24; targetSdk 34; versionCode 3; versionName '2.1' }
+              defaultConfig { applicationId 'com.jarvis'; minSdk 24; targetSdk 34; versionCode 5; versionName '2.3' }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
           EOF
@@ -55,6 +55,7 @@ jobs:
           package com.jarvis;
           import android.app.Activity;
           import android.content.*;
+          import android.content.pm.ResolveInfo;
           import android.graphics.Color;
           import android.graphics.drawable.GradientDrawable;
           import android.hardware.camera2.CameraManager;
@@ -82,16 +83,23 @@ jobs:
                   d.setColor(Color.rgb(0, 30, 45)); d.setStroke(4, Color.CYAN); circulo.setBackground(d);
                   int s = (int)(280 * getResources().getDisplayMetrics().density);
                   lay.addView(circulo, new LinearLayout.LayoutParams(s, s));
-                  estado = new TextView(this); estado.setText("Toque el círculo y hable, señor");
+                  estado = new TextView(this); estado.setText("Toque el circulo y hable, senor");
                   estado.setTextColor(Color.WHITE); estado.setTextSize(18); estado.setGravity(Gravity.CENTER);
                   estado.setPadding(40, 60, 40, 0); lay.addView(estado);
                   setContentView(lay);
                   tts = new TextToSpeech(this, st -> {
                       if (st == TextToSpeech.SUCCESS) {
-                          tts.setLanguage(new Locale("es", "MX")); tts.setPitch(0.85f);
+                          tts.setLanguage(new Locale("es", "MX"));
+                          try {
+                              for (android.speech.tts.Voice v : tts.getVoices()) {
+                                  String n = v.getName().toLowerCase();
+                                  if (v.getLocale().getLanguage().equals("es") && n.contains("male")) { tts.setVoice(v); break; }
+                              }
+                          } catch (Exception e) {}
+                          tts.setPitch(0.65f); tts.setSpeechRate(0.88f);
                           int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-                          String saludo = h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
-                          hablar("JARVIS en línea. " + saludo + ", señor.");
+                          String saludo = h < 12 ? "Buenos dias" : h < 19 ? "Buenas tardes" : "Buenas noches";
+                          hablar("JARVIS en linea. " + saludo + ", senor. Todos los sistemas funcionando.");
                       }
                   });
                   sr = SpeechRecognizer.createSpeechRecognizer(this);
@@ -100,7 +108,7 @@ jobs:
                           ArrayList<String> t = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                           if (t != null && !t.isEmpty()) { estado.setText("Usted dijo: " + t.get(0)); comando(t.get(0)); }
                       }
-                      public void onError(int e) { estado.setText("No le escuché, señor. Toque otra vez."); }
+                      public void onError(int e) { estado.setText("No le escuche, senor. Toque otra vez."); }
                       public void onReadyForSpeech(Bundle p) { estado.setText("Escuchando..."); }
                       public void onBeginningOfSpeech() {} public void onRmsChanged(float v) {}
                       public void onBufferReceived(byte[] v) {} public void onEndOfSpeech() {}
@@ -116,19 +124,74 @@ jobs:
               void hablar(String s) { estado.setText(s); tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "jarvis"); }
               String limpio(String s) {
                   s = Normalizer.normalize(s.toLowerCase(), Normalizer.Form.NFD);
-                  return s.replaceAll("\\p{M}", "");
+                  return s.replaceAll("\\p{M}", "").replaceAll("[^a-z0-9 ]", " ").replaceAll("\\s+", " ").trim();
               }
-              void abrir(String paquete, String nombre) {
-                  Intent i = getPackageManager().getLaunchIntentForPackage(paquete);
-                  if (i != null) { hablar("Abriendo " + nombre + ", señor."); startActivity(i); }
-                  else hablar("No encontré " + nombre + " en este teléfono, señor.");
+              void abrirApp(String c) {
+                  String meta = c.replace("jarvis", "").replace("abre", "").replace("abrir", "")
+                      .replace("la aplicacion", "").replace("la app", "").trim();
+                  meta = meta.replaceFirst("^(la|el|los|las) ", "").trim();
+                  HashMap<String,String> alias = new HashMap<>();
+                  alias.put("guasap","whatsapp"); alias.put("whats app","whatsapp"); alias.put("whatsapp","whatsapp");
+                  alias.put("feisbuk","facebook"); alias.put("face","facebook"); alias.put("facebook","facebook");
+                  alias.put("yutub","youtube"); alias.put("you tube","youtube"); alias.put("youtube","youtube");
+                  alias.put("tik tok","tiktok"); alias.put("tiktok","tiktok");
+                  alias.put("instagram","instagram"); alias.put("insta","instagram");
+                  alias.put("messenger","messenger"); alias.put("mesenyer","messenger");
+                  alias.put("telegram","telegram"); alias.put("tuich","twitch"); alias.put("twitch","twitch");
+                  alias.put("pinteres","pinterest"); alias.put("pinterest","pinterest");
+                  alias.put("cap cut","capcut"); alias.put("capcut","capcut");
+                  alias.put("light room","lightroom"); alias.put("lightroom","lightroom");
+                  alias.put("canva","canva"); alias.put("chat gpt","chatgpt"); alias.put("chatgpt","chatgpt");
+                  alias.put("uber","uber"); alias.put("di di","didi"); alias.put("didi","didi");
+                  alias.put("in driver","indrive"); alias.put("indrive","indrive");
+                  alias.put("ge be eme","gbm"); alias.put("gbm","gbm");
+                  alias.put("alexa","alexa"); alias.put("max","max"); alias.put("hbo","max");
+                  alias.put("ene ge ele","ngl"); alias.put("ngl","ngl");
+                  alias.put("gmail","gmail"); alias.put("correo","gmail");
+                  alias.put("play station","playstation"); alias.put("playstation","playstation");
+                  alias.put("pubg","pubg"); alias.put("pub g","pubg");
+                  alias.put("minecraft","minecraft"); alias.put("maincraft","minecraft");
+                  alias.put("grid","grid"); alias.put("harry potter","harry potter");
+                  alias.put("crome","chrome"); alias.put("chrome","chrome");
+                  alias.put("camara","camara"); alias.put("fotos","fotos"); alias.put("galeria","galeria");
+                  alias.put("ajustes","ajustes"); alias.put("configuracion","ajustes");
+                  alias.put("reloj","reloj"); alias.put("calculadora","calculadora");
+                  alias.put("calendario","calendario"); alias.put("contactos","contactos");
+                  alias.put("telefono","telefono"); alias.put("mensajes","mensajes");
+                  alias.put("mapas","maps"); alias.put("maps","maps");
+                  alias.put("play store","play store"); alias.put("tienda","play store");
+                  alias.put("spotify","spotify"); alias.put("netflix","netflix");
+                  alias.put("archivos","archivos"); alias.put("notas","notas");
+                  if (alias.containsKey(meta)) meta = alias.get(meta);
+                  Intent busca = new Intent(Intent.ACTION_MAIN); busca.addCategory(Intent.CATEGORY_LAUNCHER);
+                  List<ResolveInfo> apps = getPackageManager().queryIntentActivities(busca, 0);
+                  ResolveInfo mejor = null; int mejorPuntos = 0;
+                  for (ResolveInfo ri : apps) {
+                      if (ri.activityInfo.packageName.equals(getPackageName())) continue;
+                      String nombre = limpio(ri.loadLabel(getPackageManager()).toString());
+                      int puntos = 0;
+                      if (nombre.equals(meta)) puntos = 100;
+                      else if (nombre.startsWith(meta)) puntos = 80;
+                      else if (nombre.contains(meta)) puntos = 60;
+                      else if (meta.contains(nombre) && nombre.length() > 2) puntos = 50;
+                      else { for (String palabra : meta.split(" "))
+                          if (palabra.length() > 2 && nombre.contains(palabra)) puntos += 20; }
+                      if (puntos > mejorPuntos) { mejorPuntos = puntos; mejor = ri; }
+                  }
+                  if (mejor != null && mejorPuntos >= 20) {
+                      String nombre = mejor.loadLabel(getPackageManager()).toString();
+                      hablar("Abriendo " + nombre + ", senor.");
+                      Intent i = new Intent(Intent.ACTION_MAIN); i.addCategory(Intent.CATEGORY_LAUNCHER);
+                      i.setClassName(mejor.activityInfo.packageName, mejor.activityInfo.name);
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i);
+                  } else hablar("No encontre esa aplicacion, senor. Diga el nombre tal como aparece en su pantalla.");
               }
               void comando(String original) {
                   String c = limpio(original);
-                  if (c.contains("como estas")) hablar("Funcionando al cien por ciento, señor. ¿Y usted?");
-                  else if (c.contains("hola")) hablar("Hola, señor. ¿En qué le ayudo?");
-                  else if (c.contains("hora")) hablar("Son las " + new SimpleDateFormat("h:mm a", new Locale("es")).format(new Date()) + ", señor.");
-                  else if (c.contains("dia") || c.contains("fecha")) hablar("Hoy es " + new SimpleDateFormat("EEEE d 'de' MMMM", new Locale("es")).format(new Date()) + ", señor.");
+                  if (c.contains("como estas")) hablar("Funcionando al cien por ciento, senor. Y usted?");
+                  else if (c.contains("hola")) hablar("Hola, senor. En que le ayudo?");
+                  else if (c.contains("hora")) hablar("Son las " + new SimpleDateFormat("h:mm a", new Locale("es")).format(new Date()) + ", senor.");
+                  else if (c.contains("dia") || c.contains("fecha")) hablar("Hoy es " + new SimpleDateFormat("EEEE d 'de' MMMM", new Locale("es")).format(new Date()) + ", senor.");
                   else if (c.contains("linterna")) {
                       try {
                           CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
@@ -136,19 +199,14 @@ jobs:
                               Boolean flash = cm.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE);
                               if (flash != null && flash) { linterna = !c.contains("apaga"); cm.setTorchMode(id, linterna); break; }
                           }
-                          hablar(linterna ? "Linterna encendida, señor." : "Linterna apagada, señor.");
-                      } catch (Exception e) { hablar("No pude con la linterna, señor."); }
+                          hablar(linterna ? "Linterna encendida, senor." : "Linterna apagada, senor.");
+                      } catch (Exception e) { hablar("No pude con la linterna, senor."); }
                   }
-                  else if (c.contains("whatsapp")) abrir("com.whatsapp", "WhatsApp");
-                  else if (c.contains("youtube")) abrir("com.google.android.youtube", "YouTube");
-                  else if (c.contains("facebook")) abrir("com.facebook.katana", "Facebook");
-                  else if (c.contains("instagram")) abrir("com.instagram.android", "Instagram");
-                  else if (c.contains("camara")) { hablar("Abriendo la cámara, señor."); startActivity(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)); }
-                  else if (c.contains("ajustes") || c.contains("configuracion")) { hablar("Abriendo ajustes, señor."); startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); }
+                  else if (c.contains("abre") || c.contains("abrir")) abrirApp(c);
                   else if (c.contains("bateria")) {
                       Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
                       int nivel = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-                      hablar("La batería está al " + nivel + " por ciento, señor.");
+                      hablar("La bateria esta al " + nivel + " por ciento, senor.");
                   }
                   else if (c.contains("cuanto es")) {
                       try {
@@ -158,18 +216,18 @@ jobs:
                           else if (p[1].equals("mas")) r = a + b2;
                           else if (p[1].equals("menos")) r = a - b2;
                           else if (p[1].equals("entre")) r = a / b2;
-                          hablar("Son " + (r == (long) r ? String.valueOf((long) r) : String.valueOf(r)) + ", señor.");
-                      } catch (Exception e) { hablar("Dígame la cuenta con números, señor. Por ejemplo: cuánto es 25 por 4."); }
+                          hablar("Son " + (r == (long) r ? String.valueOf((long) r) : String.valueOf(r)) + ", senor.");
+                      } catch (Exception e) { hablar("Digame la cuenta con numeros, senor. Por ejemplo: cuanto es 25 por 4."); }
                   }
                   else if (c.contains("busca")) {
                       String q = c.substring(c.indexOf("busca") + 5).trim();
-                      hablar("Buscando " + q + ", señor.");
+                      hablar("Buscando " + q + ", senor.");
                       startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))));
                   }
-                  else if (c.contains("chiste")) hablar("¿Por qué la computadora fue al doctor? Porque tenía un virus, señor.");
-                  else if (c.contains("gracias")) hablar("Para eso estoy, señor.");
-                  else if (c.contains("adios")) hablar("Hasta luego, señor.");
-                  else hablar("Aún estoy aprendiendo ese comando, señor.");
+                  else if (c.contains("chiste")) hablar("Por que la computadora fue al doctor? Porque tenia un virus, senor.");
+                  else if (c.contains("gracias")) hablar("Para eso estoy, senor.");
+                  else if (c.contains("adios")) hablar("Hasta luego, senor.");
+                  else hablar("Aun estoy aprendiendo ese comando, senor.");
               }
           }
           EOF
