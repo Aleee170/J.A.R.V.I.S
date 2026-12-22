@@ -1,167 +1,179 @@
 name: Build JARVIS
-on: [push]
+"on": [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
-      - name: Crear proyecto
+          java-version: '17'
+      - name: Compilar APK
         run: |
-          mkdir -p app/src/main/java/com/alee/jarvis
-          cat > settings.gradle <<'EOF'
-          rootProject.name = "JARVIS"
+          mkdir -p app/src/main/java/com/jarvis
+          cat > settings.gradle << 'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'JARVIS'
           include ':app'
           EOF
-          cat > build.gradle <<'EOF'
-          buildscript {
-              repositories { google(); mavenCentral() }
-              dependencies { classpath 'com.android.tools.build:gradle:8.5.2' }
-          }
-          allprojects {
-              repositories { google(); mavenCentral() }
-          }
+          cat > build.gradle << 'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
           EOF
-          cat > app/build.gradle <<'EOF'
-          apply plugin: 'com.android.application'
+          cat > app/build.gradle << 'EOF'
+          plugins { id 'com.android.application' }
           android {
-              namespace 'com.alee.jarvis'
+              namespace 'com.jarvis'
               compileSdk 34
-              defaultConfig {
-                  applicationId 'com.alee.jarvis'
-                  minSdk 26
-                  targetSdk 34
-                  versionCode 2
-                  versionName '2.0'
-              }
+              defaultConfig { applicationId 'com.jarvis'; minSdk 24; targetSdk 34; versionCode 3; versionName '2.1' }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
           EOF
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          cat > app/src/main/AndroidManifest.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.RECORD_AUDIO" />
-              <application android:label="JARVIS">
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+              <uses-permission android:name="android.permission.FLASHLIGHT"/>
+              <uses-feature android:name="android.hardware.camera.flash" android:required="false"/>
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN"/>
+                      <category android:name="android.intent.category.LAUNCHER"/>
+                  </intent>
+              </queries>
+              <application android:label="JARVIS" android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
               </application>
           </manifest>
           EOF
-          cat > app/src/main/java/com/alee/jarvis/MainActivity.java <<'EOF'
-          package com.alee.jarvis;
+          cat > app/src/main/java/com/jarvis/MainActivity.java << 'EOF'
+          package com.jarvis;
           import android.app.Activity;
-          import android.content.Intent;
+          import android.content.*;
           import android.graphics.Color;
           import android.graphics.drawable.GradientDrawable;
-          import android.os.Bundle;
-          import android.provider.AlarmClock;
-          import android.speech.RecognitionListener;
-          import android.speech.RecognizerIntent;
-          import android.speech.SpeechRecognizer;
+          import android.hardware.camera2.CameraManager;
+          import android.net.Uri;
+          import android.os.*;
+          import android.speech.*;
           import android.speech.tts.TextToSpeech;
           import android.view.Gravity;
-          import android.view.animation.Animation;
-          import android.view.animation.ScaleAnimation;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
-          import java.util.ArrayList;
-          import java.util.Calendar;
-          import java.util.Locale;
+          import android.widget.*;
+          import java.text.Normalizer;
+          import java.text.SimpleDateFormat;
+          import java.util.*;
           public class MainActivity extends Activity {
-              TextToSpeech tts; SpeechRecognizer sr;
-              TextView circulo, texto; boolean listo = false;
+              TextToSpeech tts; SpeechRecognizer sr; TextView estado, circulo; boolean linterna = false;
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
+                  if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
+                      requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 1);
                   LinearLayout lay = new LinearLayout(this);
-                  lay.setOrientation(LinearLayout.VERTICAL);
-                  lay.setGravity(Gravity.CENTER);
+                  lay.setOrientation(LinearLayout.VERTICAL); lay.setGravity(Gravity.CENTER);
                   lay.setBackgroundColor(Color.BLACK);
-                  circulo = new TextView(this);
-                  circulo.setText("JARVIS");
-                  circulo.setTextColor(Color.CYAN);
-                  circulo.setTextSize(28);
-                  circulo.setGravity(Gravity.CENTER);
-                  GradientDrawable d = new GradientDrawable();
-                  d.setShape(GradientDrawable.OVAL);
-                  d.setColor(Color.rgb(0,20,40));
-                  d.setStroke(6, Color.CYAN);
-                  circulo.setBackground(d);
-                  lay.addView(circulo, new LinearLayout.LayoutParams(650,650));
-                  texto = new TextView(this);
-                  texto.setText("\nToque el circulo y hable");
-                  texto.setTextColor(Color.WHITE);
-                  texto.setTextSize(18);
-                  texto.setGravity(Gravity.CENTER);
-                  lay.addView(texto);
+                  circulo = new TextView(this); circulo.setText("JARVIS");
+                  circulo.setTextColor(Color.CYAN); circulo.setTextSize(34); circulo.setGravity(Gravity.CENTER);
+                  GradientDrawable d = new GradientDrawable(); d.setShape(GradientDrawable.OVAL);
+                  d.setColor(Color.rgb(0, 30, 45)); d.setStroke(4, Color.CYAN); circulo.setBackground(d);
+                  int s = (int)(280 * getResources().getDisplayMetrics().density);
+                  lay.addView(circulo, new LinearLayout.LayoutParams(s, s));
+                  estado = new TextView(this); estado.setText("Toque el círculo y hable, señor");
+                  estado.setTextColor(Color.WHITE); estado.setTextSize(18); estado.setGravity(Gravity.CENTER);
+                  estado.setPadding(40, 60, 40, 0); lay.addView(estado);
                   setContentView(lay);
-                  tts = new TextToSpeech(this, s -> {
-                      if (s == TextToSpeech.SUCCESS) {
-                          tts.setLanguage(new Locale("es","MX"));
-                          listo = true;
-                          hablar("A sus ordenes, senor. Toque el circulo y digame que necesita.");
+                  tts = new TextToSpeech(this, st -> {
+                      if (st == TextToSpeech.SUCCESS) {
+                          tts.setLanguage(new Locale("es", "MX")); tts.setPitch(0.85f);
+                          int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+                          String saludo = h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
+                          hablar("JARVIS en línea. " + saludo + ", señor.");
                       }
                   });
                   sr = SpeechRecognizer.createSpeechRecognizer(this);
                   sr.setRecognitionListener(new RecognitionListener() {
                       public void onResults(Bundle r) {
-                          ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                          if (l != null && !l.isEmpty()) ejecutar(l.get(0).toLowerCase());
+                          ArrayList<String> t = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                          if (t != null && !t.isEmpty()) { estado.setText("Usted dijo: " + t.get(0)); comando(t.get(0)); }
                       }
-                      public void onError(int e) { texto.setText("\nNo le escuche, senor."); parar(); }
-                      public void onReadyForSpeech(Bundle p) { texto.setText("\nEscuchando..."); }
-                      public void onBeginningOfSpeech() {}
-                      public void onRmsChanged(float v) {}
-                      public void onBufferReceived(byte[] v) {}
-                      public void onEndOfSpeech() {}
-                      public void onPartialResults(Bundle p) {}
-                      public void onEvent(int t, Bundle p) {}
+                      public void onError(int e) { estado.setText("No le escuché, señor. Toque otra vez."); }
+                      public void onReadyForSpeech(Bundle p) { estado.setText("Escuchando..."); }
+                      public void onBeginningOfSpeech() {} public void onRmsChanged(float v) {}
+                      public void onBufferReceived(byte[] v) {} public void onEndOfSpeech() {}
+                      public void onPartialResults(Bundle p) {} public void onEvent(int e, Bundle p) {}
                   });
                   circulo.setOnClickListener(v -> {
-                      requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 1);
-                      pulsar();
                       Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                       i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
                       i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX");
                       sr.startListening(i);
                   });
               }
-              void ejecutar(String cmd) {
-                  texto.setText("\nUsted dijo: " + cmd); parar();
-                  if (cmd.contains("hora")) {
-                      Calendar c = Calendar.getInstance();
-                      int h = c.get(Calendar.HOUR); if (h == 0) h = 12;
-                      hablar("Son las " + h + " y " + c.get(Calendar.MINUTE) + ", senor.");
-                  } else if (cmd.contains("whatsapp")) {
-                      hablar("Abriendo WhatsApp, senor.");
-                      Intent i = getPackageManager().getLaunchIntentForPackage("com.whatsapp");
-                      if (i != null) startActivity(i);
-                  } else if (cmd.contains("alarma")) {
-                      hablar("Abriendo sus alarmas, senor.");
-                      startActivity(new Intent(AlarmClock.ACTION_SHOW_ALARMS));
-                  } else if (cmd.contains("hola")) {
-                      hablar("Hola, senor. En que puedo servirle?");
-                  } else if (cmd.contains("quien eres")) {
-                      hablar("Soy Jarvis, su asistente, creado por usted.");
-                  } else {
-                      hablar("Entendido, senor. Aun estoy aprendiendo ese comando.");
+              void hablar(String s) { estado.setText(s); tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "jarvis"); }
+              String limpio(String s) {
+                  s = Normalizer.normalize(s.toLowerCase(), Normalizer.Form.NFD);
+                  return s.replaceAll("\\p{M}", "");
+              }
+              void abrir(String paquete, String nombre) {
+                  Intent i = getPackageManager().getLaunchIntentForPackage(paquete);
+                  if (i != null) { hablar("Abriendo " + nombre + ", señor."); startActivity(i); }
+                  else hablar("No encontré " + nombre + " en este teléfono, señor.");
+              }
+              void comando(String original) {
+                  String c = limpio(original);
+                  if (c.contains("como estas")) hablar("Funcionando al cien por ciento, señor. ¿Y usted?");
+                  else if (c.contains("hola")) hablar("Hola, señor. ¿En qué le ayudo?");
+                  else if (c.contains("hora")) hablar("Son las " + new SimpleDateFormat("h:mm a", new Locale("es")).format(new Date()) + ", señor.");
+                  else if (c.contains("dia") || c.contains("fecha")) hablar("Hoy es " + new SimpleDateFormat("EEEE d 'de' MMMM", new Locale("es")).format(new Date()) + ", señor.");
+                  else if (c.contains("linterna")) {
+                      try {
+                          CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
+                          for (String id : cm.getCameraIdList()) {
+                              Boolean flash = cm.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                              if (flash != null && flash) { linterna = !c.contains("apaga"); cm.setTorchMode(id, linterna); break; }
+                          }
+                          hablar(linterna ? "Linterna encendida, señor." : "Linterna apagada, señor.");
+                      } catch (Exception e) { hablar("No pude con la linterna, señor."); }
                   }
+                  else if (c.contains("whatsapp")) abrir("com.whatsapp", "WhatsApp");
+                  else if (c.contains("youtube")) abrir("com.google.android.youtube", "YouTube");
+                  else if (c.contains("facebook")) abrir("com.facebook.katana", "Facebook");
+                  else if (c.contains("instagram")) abrir("com.instagram.android", "Instagram");
+                  else if (c.contains("camara")) { hablar("Abriendo la cámara, señor."); startActivity(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)); }
+                  else if (c.contains("ajustes") || c.contains("configuracion")) { hablar("Abriendo ajustes, señor."); startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); }
+                  else if (c.contains("bateria")) {
+                      Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                      int nivel = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                      hablar("La batería está al " + nivel + " por ciento, señor.");
+                  }
+                  else if (c.contains("cuanto es")) {
+                      try {
+                          String[] p = c.replace("cuanto es", "").trim().split("\\s+");
+                          double a = Double.parseDouble(p[0]), b2 = Double.parseDouble(p[2]), r = 0;
+                          if (p[1].equals("por") || p[1].equals("x")) r = a * b2;
+                          else if (p[1].equals("mas")) r = a + b2;
+                          else if (p[1].equals("menos")) r = a - b2;
+                          else if (p[1].equals("entre")) r = a / b2;
+                          hablar("Son " + (r == (long) r ? String.valueOf((long) r) : String.valueOf(r)) + ", señor.");
+                      } catch (Exception e) { hablar("Dígame la cuenta con números, señor. Por ejemplo: cuánto es 25 por 4."); }
+                  }
+                  else if (c.contains("busca")) {
+                      String q = c.substring(c.indexOf("busca") + 5).trim();
+                      hablar("Buscando " + q + ", señor.");
+                      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))));
+                  }
+                  else if (c.contains("chiste")) hablar("¿Por qué la computadora fue al doctor? Porque tenía un virus, señor.");
+                  else if (c.contains("gracias")) hablar("Para eso estoy, señor.");
+                  else if (c.contains("adios")) hablar("Hasta luego, señor.");
+                  else hablar("Aún estoy aprendiendo ese comando, señor.");
               }
-              void hablar(String s) { if (listo) { pulsar(); tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "j"); } }
-              void pulsar() {
-                  ScaleAnimation a = new ScaleAnimation(1f,1.12f,1f,1.12f,325,325);
-                  a.setDuration(400); a.setRepeatCount(Animation.INFINITE);
-                  a.setRepeatMode(Animation.REVERSE); circulo.startAnimation(a);
-              }
-              void parar() { circulo.clearAnimation(); }
           }
           EOF
-      - name: Compilar
-        run: gradle assembleDebug --stacktrace
+          gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: jarvis-apk
