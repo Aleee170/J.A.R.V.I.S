@@ -10,7 +10,7 @@ jobs:
           java-version: '17'
       - name: Compilar APK
         run: |
-          mkdir -p app/src/main/java/com/jarvis
+          mkdir -p app/src/main/java/com/jarvis app/src/main/res/xml app/src/main/res/values
           cat > settings.gradle << 'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -25,15 +25,34 @@ jobs:
           android {
               namespace 'com.jarvis'
               compileSdk 34
-              defaultConfig { applicationId 'com.jarvis'; minSdk 24; targetSdk 34; versionCode 5; versionName '2.3' }
+              defaultConfig { applicationId 'com.jarvis'; minSdk 24; targetSdk 34; versionCode 11; versionName '7.0' }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
+          EOF
+          cat > app/src/main/res/values/strings.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="accesibilidad_desc">JARVIS toca botones por usted cuando se lo pide por voz.</string>
+          </resources>
+          EOF
+          cat > app/src/main/res/xml/accesibilidad.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:notificationTimeout="100"
+              android:canRetrieveWindowContent="true"
+              android:canPerformGestures="true"
+              android:description="@string/accesibilidad_desc" />
           EOF
           cat > app/src/main/AndroidManifest.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.RECORD_AUDIO"/>
               <uses-permission android:name="android.permission.FLASHLIGHT"/>
+              <uses-permission android:name="android.permission.CALL_PHONE"/>
+              <uses-permission android:name="android.permission.READ_CONTACTS"/>
+              <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
               <uses-feature android:name="android.hardware.camera.flash" android:required="false"/>
               <queries>
                   <intent>
@@ -48,32 +67,134 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
+                  <service android:name=".JarvisService" android:label="JARVIS" android:exported="true"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService"/>
+                      </intent-filter>
+                      <meta-data android:name="android.accessibilityservice" android:resource="@xml/accesibilidad"/>
+                  </service>
               </application>
           </manifest>
+          EOF
+          cat > app/src/main/java/com/jarvis/JarvisService.java << 'EOF'
+          package com.jarvis;
+          import android.accessibilityservice.*;
+          import android.graphics.Path;
+          import android.os.*;
+          import android.view.accessibility.*;
+          import java.util.List;
+          public class JarvisService extends AccessibilityService {
+              public static JarvisService instancia;
+              public static String[] buscar;
+              public static boolean quieroEncendido;
+              public static boolean pendiente = false;
+              static String[] secuencia;
+              static int paso = 0, intentos = 0;
+              static boolean modoSecuencia = false, toqueFinal = false;
+              Handler handler = new Handler(Looper.getMainLooper());
+              protected void onServiceConnected() { instancia = this; }
+              public void onInterrupt() {}
+              public static void iniciarSecuencia(String[] pasos, boolean toque) {
+                  if (instancia == null) return;
+                  secuencia = pasos; paso = 0; intentos = 0; toqueFinal = toque; modoSecuencia = true;
+                  instancia.handler.postDelayed(instancia::buscarPaso, 4000);
+              }
+              void tocarZonaInicio() {
+                  int w = getResources().getDisplayMetrics().widthPixels;
+                  int h = getResources().getDisplayMetrics().heightPixels;
+                  Path p = new Path(); p.moveTo(w * 0.85f, h * 0.85f);
+                  GestureDescription g = new GestureDescription.Builder()
+                      .addStroke(new GestureDescription.StrokeDescription(p, 0, 120)).build();
+                  dispatchGesture(g, null, null);
+              }
+              void buscarPaso() {
+                  if (!modoSecuencia || secuencia == null) return;
+                  if (paso >= secuencia.length) { modoSecuencia = false; return; }
+                  AccessibilityNodeInfo raiz = getRootInActiveWindow();
+                  boolean encontrado = false;
+                  if (raiz != null) {
+                      for (String palabra : secuencia[paso].split("\\|")) {
+                          List<AccessibilityNodeInfo> nodos = raiz.findAccessibilityNodeInfosByText(palabra);
+                          for (AccessibilityNodeInfo nodo : nodos) {
+                              AccessibilityNodeInfo clic = nodo;
+                              while (clic != null && !clic.isClickable()) clic = clic.getParent();
+                              if (clic != null) {
+                                  clic.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                                  encontrado = true; break;
+                              }
+                          }
+                          if (encontrado) break;
+                      }
+                  }
+                  if (encontrado) { paso++; intentos = 0; }
+                  else {
+                      intentos++;
+                      if (intentos > 10) {
+                          paso++; intentos = 0;
+                          if (paso >= secuencia.length && toqueFinal) tocarZonaInicio();
+                      }
+                  }
+                  if (paso < secuencia.length) handler.postDelayed(this::buscarPaso, 2000);
+                  else modoSecuencia = false;
+              }
+              public void onAccessibilityEvent(AccessibilityEvent e) {
+                  if (!pendiente || buscar == null) return;
+                  AccessibilityNodeInfo raiz = getRootInActiveWindow();
+                  if (raiz == null) return;
+                  for (String palabra : buscar) {
+                      List<AccessibilityNodeInfo> nodos = raiz.findAccessibilityNodeInfosByText(palabra);
+                      for (AccessibilityNodeInfo nodo : nodos) {
+                          AccessibilityNodeInfo clic = nodo;
+                          String info = "";
+                          while (clic != null && !clic.isClickable()) {
+                              if (clic.getContentDescription() != null) info += clic.getContentDescription() + " ";
+                              clic = clic.getParent();
+                          }
+                          if (clic == null) continue;
+                          if (clic.getContentDescription() != null) info += clic.getContentDescription();
+                          String bajo = info.toLowerCase();
+                          Boolean encendido = null;
+                          if (clic.isCheckable()) encendido = clic.isChecked();
+                          if (bajo.contains("activado") || bajo.contains("encendido")) encendido = true;
+                          if (bajo.contains("desactivado") || bajo.contains("apagado")) encendido = false;
+                          pendiente = false;
+                          if (encendido == null || encendido != quieroEncendido)
+                              clic.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                          handler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_BACK), 900);
+                          return;
+                      }
+                  }
+              }
+          }
           EOF
           cat > app/src/main/java/com/jarvis/MainActivity.java << 'EOF'
           package com.jarvis;
           import android.app.Activity;
           import android.content.*;
           import android.content.pm.ResolveInfo;
+          import android.database.Cursor;
           import android.graphics.Color;
           import android.graphics.drawable.GradientDrawable;
           import android.hardware.camera2.CameraManager;
+          import android.media.AudioManager;
           import android.net.Uri;
           import android.os.*;
+          import android.provider.*;
           import android.speech.*;
           import android.speech.tts.TextToSpeech;
-          import android.view.Gravity;
+          import android.view.*;
           import android.widget.*;
-          import java.text.Normalizer;
-          import java.text.SimpleDateFormat;
+          import java.text.*;
           import java.util.*;
+          import java.util.regex.*;
           public class MainActivity extends Activity {
               TextToSpeech tts; SpeechRecognizer sr; TextView estado, circulo; boolean linterna = false;
+              Random azar = new Random();
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
-                  if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
-                      requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 1);
+                  requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO,
+                      android.Manifest.permission.CALL_PHONE, android.Manifest.permission.READ_CONTACTS}, 1);
                   LinearLayout lay = new LinearLayout(this);
                   lay.setOrientation(LinearLayout.VERTICAL); lay.setGravity(Gravity.CENTER);
                   lay.setBackgroundColor(Color.BLACK);
@@ -90,16 +211,12 @@ jobs:
                   tts = new TextToSpeech(this, st -> {
                       if (st == TextToSpeech.SUCCESS) {
                           tts.setLanguage(new Locale("es", "MX"));
-                          try {
-                              for (android.speech.tts.Voice v : tts.getVoices()) {
-                                  String n = v.getName().toLowerCase();
-                                  if (v.getLocale().getLanguage().equals("es") && n.contains("male")) { tts.setVoice(v); break; }
-                              }
+                          try { for (android.speech.tts.Voice v : tts.getVoices()) {
+                              if (v.getLocale().getLanguage().equals("es") && v.getName().toLowerCase().contains("male")) { tts.setVoice(v); break; } }
                           } catch (Exception e) {}
                           tts.setPitch(0.65f); tts.setSpeechRate(0.88f);
                           int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-                          String saludo = h < 12 ? "Buenos dias" : h < 19 ? "Buenas tardes" : "Buenas noches";
-                          hablar("JARVIS en linea. " + saludo + ", senor. Todos los sistemas funcionando.");
+                          hablar("JARVIS version 7 en linea. " + (h < 12 ? "Buenos dias" : h < 19 ? "Buenas tardes" : "Buenas noches") + ", senor.");
                       }
                   });
                   sr = SpeechRecognizer.createSpeechRecognizer(this);
@@ -124,75 +241,256 @@ jobs:
               void hablar(String s) { estado.setText(s); tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "jarvis"); }
               String limpio(String s) {
                   s = Normalizer.normalize(s.toLowerCase(), Normalizer.Form.NFD);
-                  return s.replaceAll("\\p{M}", "").replaceAll("[^a-z0-9 ]", " ").replaceAll("\\s+", " ").trim();
+                  return s.replaceAll("\\p{M}", "").replaceAll("[^a-z0-9: ]", " ").replaceAll("\\s+", " ").trim();
+              }
+              ArrayList<Double> numeros(String c) {
+                  ArrayList<Double> lista = new ArrayList<>();
+                  Matcher m = Pattern.compile("\\d+(\\.\\d+)?").matcher(c);
+                  while (m.find()) lista.add(Double.parseDouble(m.group()));
+                  return lista;
+              }
+              int numero(String c, int def) { ArrayList<Double> n = numeros(c); return n.isEmpty() ? def : n.get(0).intValue(); }
+              String fmt(double r) { return r == (long) r ? String.valueOf((long) r) : String.format(Locale.US, "%.2f", r); }
+              boolean accionGlobal(int accion, String mensaje) {
+                  if (JarvisService.instancia == null) {
+                      hablar("Primero activeme en Accesibilidad, senor. Busque JARVIS y prendalo.");
+                      startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); return false;
+                  }
+                  hablar(mensaje); JarvisService.instancia.performGlobalAction(accion); return true;
+              }
+              void interruptor(String c, boolean encender) {
+                  String[] palabras; String nombre;
+                  if (c.contains("bluetooth")) { palabras = new String[]{"Bluetooth"}; nombre = "el Bluetooth"; }
+                  else if (c.contains("datos")) { palabras = new String[]{"Datos móviles", "Datos moviles", "Datos"}; nombre = "los datos"; }
+                  else if (c.contains("wifi") || c.contains("wi fi")) { palabras = new String[]{"Wi-Fi", "WiFi"}; nombre = "el Wi-Fi"; }
+                  else if (c.contains("avion")) { palabras = new String[]{"Modo avión", "Avión", "Avion"}; nombre = "el modo avion"; }
+                  else if (c.contains("punto de acceso") || c.contains("hotspot")) { palabras = new String[]{"Punto de acceso", "Zona Wi-Fi"}; nombre = "el punto de acceso"; }
+                  else if (c.contains("no molestar")) { palabras = new String[]{"No molestar"}; nombre = "no molestar"; }
+                  else if (c.contains("ubicacion")) { palabras = new String[]{"Ubicación", "Ubicacion"}; nombre = "la ubicacion"; }
+                  else if (c.contains("ahorro")) { palabras = new String[]{"Ahorro de batería", "Ahorro"}; nombre = "el ahorro de bateria"; }
+                  else { hablar("Que quiere " + (encender ? "activar" : "desactivar") + ", senor?"); return; }
+                  if (JarvisService.instancia == null) {
+                      hablar("Primero activeme en Accesibilidad, senor. Busque JARVIS y prendalo.");
+                      startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); return;
+                  }
+                  JarvisService.buscar = palabras; JarvisService.quieroEncendido = encender; JarvisService.pendiente = true;
+                  hablar((encender ? "Activando " : "Desactivando ") + nombre + ", senor.");
+                  JarvisService.instancia.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS);
+              }
+              String buscarContacto(String nombre) {
+                  try {
+                      Cursor cur = getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                          new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER}, null, null, null);
+                      String mejor = null; int puntos = 0;
+                      while (cur != null && cur.moveToNext()) {
+                          String n = limpio(cur.getString(0));
+                          int p = n.equals(nombre) ? 100 : n.startsWith(nombre) ? 80 : n.contains(nombre) ? 60 : 0;
+                          if (p == 0) for (String w : nombre.split(" ")) if (w.length() > 2 && n.contains(w)) p += 20;
+                          if (p > puntos) { puntos = p; mejor = cur.getString(1); }
+                      }
+                      if (cur != null) cur.close();
+                      return puntos >= 20 ? mejor : null;
+                  } catch (Exception e) { return null; }
               }
               void abrirApp(String c) {
                   String meta = c.replace("jarvis", "").replace("abre", "").replace("abrir", "")
                       .replace("la aplicacion", "").replace("la app", "").trim();
                   meta = meta.replaceFirst("^(la|el|los|las) ", "").trim();
                   HashMap<String,String> alias = new HashMap<>();
-                  alias.put("guasap","whatsapp"); alias.put("whats app","whatsapp"); alias.put("whatsapp","whatsapp");
-                  alias.put("feisbuk","facebook"); alias.put("face","facebook"); alias.put("facebook","facebook");
-                  alias.put("yutub","youtube"); alias.put("you tube","youtube"); alias.put("youtube","youtube");
-                  alias.put("tik tok","tiktok"); alias.put("tiktok","tiktok");
-                  alias.put("instagram","instagram"); alias.put("insta","instagram");
-                  alias.put("messenger","messenger"); alias.put("mesenyer","messenger");
-                  alias.put("telegram","telegram"); alias.put("tuich","twitch"); alias.put("twitch","twitch");
-                  alias.put("pinteres","pinterest"); alias.put("pinterest","pinterest");
-                  alias.put("cap cut","capcut"); alias.put("capcut","capcut");
-                  alias.put("light room","lightroom"); alias.put("lightroom","lightroom");
-                  alias.put("canva","canva"); alias.put("chat gpt","chatgpt"); alias.put("chatgpt","chatgpt");
-                  alias.put("uber","uber"); alias.put("di di","didi"); alias.put("didi","didi");
-                  alias.put("in driver","indrive"); alias.put("indrive","indrive");
-                  alias.put("ge be eme","gbm"); alias.put("gbm","gbm");
-                  alias.put("alexa","alexa"); alias.put("max","max"); alias.put("hbo","max");
-                  alias.put("ene ge ele","ngl"); alias.put("ngl","ngl");
-                  alias.put("gmail","gmail"); alias.put("correo","gmail");
-                  alias.put("play station","playstation"); alias.put("playstation","playstation");
-                  alias.put("pubg","pubg"); alias.put("pub g","pubg");
-                  alias.put("minecraft","minecraft"); alias.put("maincraft","minecraft");
-                  alias.put("grid","grid"); alias.put("harry potter","harry potter");
-                  alias.put("crome","chrome"); alias.put("chrome","chrome");
-                  alias.put("camara","camara"); alias.put("fotos","fotos"); alias.put("galeria","galeria");
-                  alias.put("ajustes","ajustes"); alias.put("configuracion","ajustes");
-                  alias.put("reloj","reloj"); alias.put("calculadora","calculadora");
-                  alias.put("calendario","calendario"); alias.put("contactos","contactos");
-                  alias.put("telefono","telefono"); alias.put("mensajes","mensajes");
-                  alias.put("mapas","maps"); alias.put("maps","maps");
-                  alias.put("play store","play store"); alias.put("tienda","play store");
-                  alias.put("spotify","spotify"); alias.put("netflix","netflix");
-                  alias.put("archivos","archivos"); alias.put("notas","notas");
+                  alias.put("guasap","whatsapp"); alias.put("whats app","whatsapp");
+                  alias.put("feisbuk","facebook"); alias.put("face","facebook");
+                  alias.put("yutub","youtube"); alias.put("you tube","youtube");
+                  alias.put("tik tok","tiktok"); alias.put("insta","instagram");
+                  alias.put("mesenyer","messenger"); alias.put("tuich","twitch");
+                  alias.put("pinteres","pinterest"); alias.put("cap cut","capcut");
+                  alias.put("light room","lightroom"); alias.put("chat gpt","chatgpt");
+                  alias.put("di di","didi"); alias.put("in driver","indrive");
+                  alias.put("ge be eme","gbm"); alias.put("hbo","max"); alias.put("ene ge ele","ngl");
+                  alias.put("correo","gmail"); alias.put("play station","playstation");
+                  alias.put("pub g","pubg"); alias.put("pubg mobile","pubg"); alias.put("maincraft","minecraft");
+                  alias.put("crome","chrome"); alias.put("mapas","maps");
+                  alias.put("configuracion","ajustes"); alias.put("tienda","play store");
                   if (alias.containsKey(meta)) meta = alias.get(meta);
-                  Intent busca = new Intent(Intent.ACTION_MAIN); busca.addCategory(Intent.CATEGORY_LAUNCHER);
-                  List<ResolveInfo> apps = getPackageManager().queryIntentActivities(busca, 0);
-                  ResolveInfo mejor = null; int mejorPuntos = 0;
-                  for (ResolveInfo ri : apps) {
+                  Intent busca = new Intent(Intent.ACTION_MAIN); busca.addCategory(Intent.CATEGORY_LAU                  ResolveInfo mejor = null; int mejorPuntos = 0;
+                  for (ResolveInfo ri : getPackageManager().queryIntentActivities(busca, 0)) {
                       if (ri.activityInfo.packageName.equals(getPackageName())) continue;
                       String nombre = limpio(ri.loadLabel(getPackageManager()).toString());
-                      int puntos = 0;
-                      if (nombre.equals(meta)) puntos = 100;
-                      else if (nombre.startsWith(meta)) puntos = 80;
-                      else if (nombre.contains(meta)) puntos = 60;
-                      else if (meta.contains(nombre) && nombre.length() > 2) puntos = 50;
-                      else { for (String palabra : meta.split(" "))
-                          if (palabra.length() > 2 && nombre.contains(palabra)) puntos += 20; }
+                      int puntos = nombre.equals(meta) ? 100 : nombre.startsWith(meta) ? 80
+                          : nombre.contains(meta) ? 60 : (meta.contains(nombre) && nombre.length() > 2) ? 50 : 0;
+                      if (puntos == 0) for (String w : meta.split(" ")) if (w.length() > 2 && nombre.contains(w)) puntos += 20;
                       if (puntos > mejorPuntos) { mejorPuntos = puntos; mejor = ri; }
                   }
                   if (mejor != null && mejorPuntos >= 20) {
-                      String nombre = mejor.loadLabel(getPackageManager()).toString();
-                      hablar("Abriendo " + nombre + ", senor.");
+                      hablar("Abriendo " + mejor.loadLabel(getPackageManager()) + ", senor.");
                       Intent i = new Intent(Intent.ACTION_MAIN); i.addCategory(Intent.CATEGORY_LAUNCHER);
                       i.setClassName(mejor.activityInfo.packageName, mejor.activityInfo.name);
                       i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i);
-                  } else hablar("No encontre esa aplicacion, senor. Diga el nombre tal como aparece en su pantalla.");
+                  } else hablar("No encontre esa aplicacion, senor.");
               }
-              void comando(String original) {
+              void abrirEIniciar(String c) {
+                  String app = c.replace("jarvis", "").replace("abre", "").trim();
+                  int corte = app.length();
+                  for (String sep : new String[]{" e inicia", " y inicia", " e iniciar", " y jugar", " y juega", " y entra", " y entrar", " y reproduce", " y continua", " y empieza"}) {
+                      int idx = app.indexOf(sep);
+                      if (idx >= 0 && idx < corte) corte = idx;
+                  }
+                  app = app.substring(0, corte).trim();
+                  String[] secuencia; boolean toque = false;
+                  if (app.contains("pubg") || app.contains("minecraft") || app.contains("grid") || app.contains("harry") || c.contains("partida")) {
+                      secuencia = new String[]{"Aceptar|OK|Continuar|Entendido", "Iniciar|Jugar|Play|Comenzar|Empezar|Entrar"};
+                      toque = true;
+                  } else if (app.contains("netflix") || app.contains("max") || app.contains("youtube")) {
+                      secuencia = new String[]{"Continuar viendo|Reproducir|Play|Continuar"};
+                  } else {
+                      secuencia = new String[]{"Aceptar|OK|Continuar|Entendido", "Entrar|Iniciar|Comenzar|Jugar|Reproducir|Empezar"};
+                  }
+                  if (JarvisService.instancia == null) hablar("Le abro la aplicacion, senor, pero para iniciar solo activeme en Accesibilidad.");
+                  else JarvisService.iniciarSecuencia(secuencia, toque);
+                  abrirApp("abre " + app);
+              }
+              void buscarGoogle(String q) {
+                  startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))));
+              }
+              boolean extra(String c) {
+                  ArrayList<Double> n = numeros(c);
+                  String[] chistes = {"Por que la computadora fue al doctor? Porque tenia un virus, senor.", "Que hace una abeja en el gimnasio? Zumba, senor."};
+                  String[] datos = {"Un pulpo tiene tres corazones, senor.", "La miel nunca se echa a perder, senor."};
+                  String[] frases = {"Usted puede con todo, senor.", "No se rinda, senor. Ya llego lejos."};
+                  if (c.contains("quien eres")) hablar("Soy JARVIS, su asistente personal, senor.");
+                  else if (c.contains("buenos dias")) hablar("Buenos dias, senor.");
+                  else if (c.contains("buenas noches")) hablar("Buenas noches, senor. Descanse.");
+                  else if (c.contains("motivame") || c.contains("frase")) hablar(frases[azar.nextInt(frases.length)]);
+                  else if (c.contains("dato curioso")) hablar(datos[azar.nextInt(datos.length)]);
+                  else if (c.contains("chiste")) hablar(chistes[azar.nextInt(chistes.length)]);
+                  else if (c.contains("piedra") || c.contains("papel") || c.contains("tijera")) {
+                      String[] ops = {"piedra", "papel", "tijera"};
+                      String yo = ops[azar.nextInt(3)];
+                      String usted = c.contains("piedra") ? "piedra" : c.contains("papel") ? "papel" : "tijera";
+                      hablar("Usted saco " + usted + " y yo " + yo + ", senor.");
+                  }
+                  else if (c.contains("por ciento de") && n.size() >= 2) hablar("Son " + fmt(n.get(0) * n.get(1) / 100) + ", senor.");
+                  else if (c.contains("raiz") && !n.isEmpty()) hablar("La raiz cuadrada es " + fmt(Math.sqrt(n.get(0))) + ", senor.");
+                  else if (c.contains("tabla del") && !n.isEmpty()) {
+                      StringBuilder sb = new StringBuilder("Tabla del " + fmt(n.get(0)) + ": ");
+                      for (int i = 1; i <= 10; i++) sb.append(fmt(n.get(0) * i)).append(", ");
+                      hablar(sb.toString() + "senor.");
+                  }
+                  else if (c.contains("hora en")) {
+                      String lugar = c.substring(c.indexOf("hora en") + 7).trim();
+                      hablar("Revisando la hora en " + lugar + ", senor."); buscarGoogle("hora en " + lugar);
+                  }
+                  else if (c.contains("precio del dolar")) { hablar("Revisando el dolar, senor."); buscarGoogle("precio del dolar hoy"); }
+                  else if (c.contains("video de") || c.contains("cancion de")) {
+                      String q = c.replace("video de", "").replace("cancion de", "").trim();
+                      hablar("Buscando en YouTube, senor.");
+                      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))));
+                  }
+                  else return false;
+                  return true;
+          }              void comando(String original) {
                   String c = limpio(original);
-                  if (c.contains("como estas")) hablar("Funcionando al cien por ciento, senor. Y usted?");
+                  AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                  boolean encender = c.contains("activa") || c.contains("prende") || c.contains("enciende");
+                  boolean apagar = c.contains("desactiva") || c.contains("apaga");
+                  if (c.contains("que puedes hacer") || c.contains("comandos"))
+                      hablar                  String c = limpio(original);
+                  AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                  boolean encender = c.contains("activa") || c.contains("prende") || c.contains("enciende");
+                  boolean apagar = c.contains("desactiva") || c.contains("apaga");
+                  if (c.contains("que puedes hacer") || c.contains("comandos"))
+                      hablar("Todo, senor. Tambien: abre PUBG e inicia una partida.");
+                  else if ((c.contains("abre") || c.contains("abrir")) && (c.contains("inicia") || c.contains("partida") || c.contains("y juega") || c.contains("y entra") || c.contains("y reproduce") || c.contains("y continua")))
+                      abrirEIniciar(c);
+                  else if (extra(c)) {}
+                  else if (c.contains("captura")) accionGlobal(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT, "Captura tomada, senor.");
+                  else if (c.contains("bloquea")) accionGlobal(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN, "Bloqueando, senor.");
+                  else if (c.contains("notificaciones")) accionGlobal(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS, "Sus notificaciones, senor.");
+                  else if (c.contains("recientes")) accionGlobal(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS, "Aplicaciones recientes, senor.");
+                  else if (c.contains("inicio")) accionGlobal(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME, "Al inicio, senor.");
+                  else if ((encender || apagar) && !c.contains("linterna")
+                      && (c.contains("bluetooth") || c.contains("datos") || c.contains("wifi") || c.contains("wi fi") || c.contains("avion") || c.contains("punto de acceso") || c.contains("no molestar") || c.contains("ubicacion") || c.contains("ahorro")))
+                      interruptor(c, encender);
+                  else if (c.contains("brillo")) {
+                      if (!Settings.System.canWrite(this)) {
+                          hablar("Permitame cambiar ajustes, senor.");
+                          startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName())));
+                      } else {
+                          int nivel = c.contains("maximo") ? 255 : c.contains("baja") ? 30 : 160;
+                          Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, 0);
+                          Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, nivel);
+                          hablar("Brillo ajustado, senor.");
+                      }
+                  }
+                  else if (c.contains("clima") || c.contains("va a llover")) {
+                      String lugar = c.contains(" en ") ? c.substring(c.lastIndexOf(" en ") + 4) : "Ciudad Juarez";
+                      hablar("Revisando el clima en " + lugar + ", senor."); buscarGoogle("clima en " + lugar);
+                  }
+                  else if (c.contains("whatsapp a") || c.contains("guasap a")) {
+                      String[] partes = c.substring(c.indexOf(" a ") + 3).split("que diga|diciendo|mensaje");
+                      String nombre = partes[0].trim();
+                      String msg = partes.length > 1 ? partes[1].trim() : "Hola";
+                      String tel = buscarContacto(nombre);
+                      if (tel == null) hablar("No encontre a " + nombre + ", senor.");
+                      else {
+                          String num = tel.replaceAll("[^0-9]", "");
+                          if (num.length() == 10) num = "52" + num;
+                          hablar("Abriendo WhatsApp con " + nombre + ", senor. Solo toque enviar.");
+                          Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + num + "?text=" + Uri.encode(msg)));
+                          i.setPackage("com.whatsapp");
+                          try { startActivity(i); } catch (Exception e) { i.setPackage(null); startActivity(i); }
+                      }
+                  }
+                  else if (c.startsWith("llama") || c.contains("llamar a")) {
+                      String nombre = c.replace("llama a", "").replace("llamar a", "").replace("llama", "").trim();
+                      String tel = buscarContacto(nombre);
+                      if (tel == null) hablar("No encontre a " + nombre + ", senor.");
+                      else { hablar("Llamando a " + nombre + ", senor."); startActivity(new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + tel))); }
+          }                  else if (c.contains("alarma")) {
+                      Matcher m = Pattern.compile("(\\d{1,2})(?::(\\d{2}))?").matcher(c);
+                      if (m.find()) {
+                          int h = Integer.parseInt(m.group(1));
+                          int min = m.group(2) != null ? Integer.parseInt(m.group(2)) : 0;
+                          if ((c.contains("tarde") || c.contains("noche")) && h < 12) h += 12;
+                          Intent i = new Intent(AlarmClock.ACTION_SET_ALARM);
+                          i.putExtra(AlarmClock.EXTRA_HOUR, h); i.putExtra(AlarmClock.EXTRA_MINUTES, min);
+                          i.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
+                          hablar("Alarma puesta, senor."); startActivity(i);
+                      } else hablar("Digame la hora, senor.");
+                  }
+                  else if (c.contains("temporizador") || c.contains("recuerdame en")) {
+                      int n = numero(c, 5);
+                      Intent i = new Intent(AlarmClock.ACTION_SET_TIMER);
+                      i.putExtra(AlarmClock.EXTRA_LENGTH, c.contains("segundo") ? n : n * 60);
+                      i.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
+                      hablar("Listo, senor. Le aviso en " + n + "."); startActivity(i);
+                  }
+                  else if (c.contains("volumen")) {
+                      if (c.contains("sube")) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                      else if (c
+          ontains("baja")) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                      else if (c.contains("maximo")) am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), AudioManager.FLAG_SHOW_UI);
+                      else if (c.contains("silencio")) am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI);
+                      hablar("Volumen ajustado, senor.");
+                  }
+                  else if (c.contains("musica") || c.contains("pausa") || c.contains("siguiente")) {
+                      int tecla = c.contains("siguiente") ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                      am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, tecla));
+                      am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, tecla));
+                      hablar("Hecho, senor.");
+                  }
+                  else if (c.contains("como llegar") || c.contains("llevame a")) {
+                      String lugar = c.substring(c.lastIndexOf(" a ") + 3);
+                      hablar("Ruta a " + lugar + ", senor.");
+                      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(lugar))));
+                  }
+                  else if (c.contains("noticias")) { hablar("Noticias de hoy, senor."); buscarGoogle("noticias de hoy Ciudad Juarez"); }
+                  else if (c.contains("traduce") || c.contains("como se dice")) { hablar("Traduciendo, senor."); buscarGoogle(c); }
+                  else if (c.contains("moneda")) hablar(azar.nextBoolean() ? "Salio cara, senor." : "Salio cruz, senor.");
+                  else if (c.contains("dado")) hablar("Salio el " + (azar.nextInt(6) + 1) + ", senor.");
+                  else if (c.contains("como estas")) hablar("Funcionando al cien por ciento, senor.");
                   else if (c.contains("hola")) hablar("Hola, senor. En que le ayudo?");
                   else if (c.contains("hora")) hablar("Son las " + new SimpleDateFormat("h:mm a", new Locale("es")).format(new Date()) + ", senor.");
-                  else if (c.contains("dia") || c.contains("fecha")) hablar("Hoy es " + new SimpleDateFormat("EEEE d 'de' MMMM", new Locale("es")).format(new Date()) + ", senor.");
-                  else if (c.contains("linterna")) {
+                  else if (c.contains("dia") || c.contains("fecha")) hablar("Hoy es " + new SimpleDateFormat("EEEE d 'de' MMMM", new Locale("es")).format(new Date()) + ", senor.");                  else if (c.contains("linterna")) {
                       try {
                           CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
                           for (String id : cm.getCameraIdList()) {
@@ -205,8 +503,7 @@ jobs:
                   else if (c.contains("abre") || c.contains("abrir")) abrirApp(c);
                   else if (c.contains("bateria")) {
                       Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-                      int nivel = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-                      hablar("La bateria esta al " + nivel + " por ciento, senor.");
+                      hablar("La bateria esta al " + i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) + " por ciento, senor.");
                   }
                   else if (c.contains("cuanto es")) {
                       try {
@@ -216,18 +513,12 @@ jobs:
                           else if (p[1].equals("mas")) r = a + b2;
                           else if (p[1].equals("menos")) r = a - b2;
                           else if (p[1].equals("entre")) r = a / b2;
-                          hablar("Son " + (r == (long) r ? String.valueOf((long) r) : String.valueOf(r)) + ", senor.");
-                      } catch (Exception e) { hablar("Digame la cuenta con numeros, senor. Por ejemplo: cuanto es 25 por 4."); }
+                          hablar("Son " + fmt(r) + ", senor.");
+                      } catch (Exception e) { hablar("Digame la cuenta con numeros, senor."); }
                   }
-                  else if (c.contains("busca")) {
-                      String q = c.substring(c.indexOf("busca") + 5).trim();
-                      hablar("Buscando " + q + ", senor.");
-                      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))));
-                  }
-                  else if (c.contains("chiste")) hablar("Por que la computadora fue al doctor? Porque tenia un virus, senor.");
                   else if (c.contains("gracias")) hablar("Para eso estoy, senor.");
                   else if (c.contains("adios")) hablar("Hasta luego, senor.");
-                  else hablar("Aun estoy aprendiendo ese comando, senor.");
+                  else { hablar("Buscando eso, senor."); buscarGoogle(c.replace("busca", "").trim()); }
               }
           }
           EOF
