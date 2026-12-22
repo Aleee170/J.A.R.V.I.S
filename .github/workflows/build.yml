@@ -21,6 +21,9 @@ jobs:
               repositories { google(); mavenCentral() }
               dependencies { classpath 'com.android.tools.build:gradle:8.5.2' }
           }
+          allprojects {
+              repositories { google(); mavenCentral() }
+          }
           EOF
           cat > app/build.gradle <<'EOF'
           apply plugin: 'com.android.application'
@@ -39,127 +42,4 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
-              <application android:label="JARVIS">
-                  <activity android:name=".MainActivity" android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
-          cat > app/src/main/java/com/alee/jarvis/MainActivity.java <<'EOF'
-          package com.alee.jarvis;
-          import android.app.Activity;
-          import android.content.Intent;
-          import android.graphics.Color;
-          import android.graphics.drawable.GradientDrawable;
-          import android.os.Bundle;
-          import android.provider.AlarmClock;
-          import android.speech.RecognitionListener;
-          import android.speech.RecognizerIntent;
-          import android.speech.SpeechRecognizer;
-          import android.speech.tts.TextToSpeech;
-          import android.view.Gravity;
-          import android.view.animation.Animation;
-          import android.view.animation.ScaleAnimation;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
-          import java.util.ArrayList;
-          import java.util.Calendar;
-          import java.util.Locale;
-          public class MainActivity extends Activity {
-              TextToSpeech tts; SpeechRecognizer sr;
-              TextView circulo, texto; boolean listo = false;
-              protected void onCreate(Bundle b) {
-                  super.onCreate(b);
-                  LinearLayout lay = new LinearLayout(this);
-                  lay.setOrientation(LinearLayout.VERTICAL);
-                  lay.setGravity(Gravity.CENTER);
-                  lay.setBackgroundColor(Color.BLACK);
-                  circulo = new TextView(this);
-                  circulo.setText("JARVIS");
-                  circulo.setTextColor(Color.CYAN);
-                  circulo.setTextSize(28);
-                  circulo.setGravity(Gravity.CENTER);
-                  GradientDrawable d = new GradientDrawable();
-                  d.setShape(GradientDrawable.OVAL);
-                  d.setColor(Color.rgb(0,20,40));
-                  d.setStroke(6, Color.CYAN);
-                  circulo.setBackground(d);
-                  lay.addView(circulo, new LinearLayout.LayoutParams(650,650));
-                  texto = new TextView(this);
-                  texto.setText("\nToque el circulo y hable");
-                  texto.setTextColor(Color.WHITE);
-                  texto.setTextSize(18);
-                  texto.setGravity(Gravity.CENTER);
-                  lay.addView(texto);
-                  setContentView(lay);
-                  tts = new TextToSpeech(this, s -> {
-                      if (s == TextToSpeech.SUCCESS) {
-                          tts.setLanguage(new Locale("es","MX"));
-                          listo = true;
-                          hablar("A sus ordenes, senor. Toque el circulo y digame que necesita.");
-                      }
-                  });
-                  sr = SpeechRecognizer.createSpeechRecognizer(this);
-                  sr.setRecognitionListener(new RecognitionListener() {
-                      public void onResults(Bundle r) {
-                          ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                          if (l != null && !l.isEmpty()) ejecutar(l.get(0).toLowerCase());
-                      }
-                      public void onError(int e) { texto.setText("\nNo le escuche, senor."); parar(); }
-                      public void onReadyForSpeech(Bundle p) { texto.setText("\nEscuchando..."); }
-                      public void onBeginningOfSpeech() {}
-                      public void onRmsChanged(float v) {}
-                      public void onBufferReceived(byte[] v) {}
-                      public void onEndOfSpeech() {}
-                      public void onPartialResults(Bundle p) {}
-                      public void onEvent(int t, Bundle p) {}
-                  });
-                  circulo.setOnClickListener(v -> {
-                      requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 1);
-                      pulsar();
-                      Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                      i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                      i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX");
-                      sr.startListening(i);
-                  });
-              }
-              void ejecutar(String cmd) {
-                  texto.setText("\nUsted dijo: " + cmd); parar();
-                  if (cmd.contains("hora")) {
-                      Calendar c = Calendar.getInstance();
-                      int h = c.get(Calendar.HOUR); if (h == 0) h = 12;
-                      hablar("Son las " + h + " y " + c.get(Calendar.MINUTE) + ", senor.");
-                  } else if (cmd.contains("whatsapp")) {
-                      hablar("Abriendo WhatsApp, senor.");
-                      Intent i = getPackageManager().getLaunchIntentForPackage("com.whatsapp");
-                      if (i != null) startActivity(i);
-                  } else if (cmd.contains("alarma")) {
-                      hablar("Abriendo sus alarmas, senor.");
-                      startActivity(new Intent(AlarmClock.ACTION_SHOW_ALARMS));
-                  } else if (cmd.contains("hola")) {
-                      hablar("Hola, senor. En que puedo servirle?");
-                  } else if (cmd.contains("quien eres")) {
-                      hablar("Soy Jarvis, su asistente, creado por usted.");
-                  } else {
-                      hablar("Entendido, senor. Aun estoy aprendiendo ese comando.");
-                  }
-              }
-              void hablar(String s) { if (listo) { pulsar(); tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "j"); } }
-              void pulsar() {
-                  ScaleAnimation a = new ScaleAnimation(1f,1.12f,1f,1.12f,325,325);
-                  a.setDuration(400); a.setRepeatCount(Animation.INFINITE);
-                  a.setRepeatMode(Animation.REVERSE); circulo.startAnimation(a);
-              }
-              void parar() { circulo.clearAnimation(); }
-          }
-          EOF
-      - name: Compilar
-        run: gradle assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v4
-        with:
-          name: jarvis-apk
-          path: app/build/outputs/apk/debug/*.apk
+              <application android:label="JARVIS
