@@ -1,0 +1,79 @@
+name: Build JARVIS
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Crear proyecto
+        run: |
+          mkdir -p app/src/main/java/com/alee/jarvis
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "JARVIS"
+          include ":app"
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id "com.android.application" version "8.5.2" apply false }
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id "com.android.application" }
+          android {
+              namespace "com.alee.jarvis"
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.alee.jarvis"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="JARVIS" android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/alee/jarvis/MainActivity.java <<'EOF'
+          package com.alee.jarvis;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.speech.tts.TextToSpeech;
+          import android.widget.Button;
+          import java.util.Locale;
+          public class MainActivity extends Activity {
+              TextToSpeech tts;
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  Button btn = new Button(this);
+                  btn.setText("JARVIS");
+                  btn.setTextSize(32);
+                  setContentView(btn);
+                  tts = new TextToSpeech(this, status -> {
+                      if (status == TextToSpeech.SUCCESS) tts.setLanguage(new Locale("es", "MX"));
+                  });
+                  btn.setOnClickListener(v ->
+                      tts.speak("A sus ordenes, senor. Sistemas en linea.", TextToSpeech.QUEUE_FLUSH, null, "jarvis"));
+              }
+          }
+          EOF
+      - name: Compilar
+        run: gradle assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
