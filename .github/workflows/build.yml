@@ -311,7 +311,7 @@ jobs:
                   alias.put("crome","chrome"); alias.put("mapas","maps");
                   alias.put("configuracion","ajustes"); alias.put("tienda","play store");
                   if (alias.containsKey(meta)) meta = alias.get(meta);
-                  Intent busca = new Intent(Intent.ACTION_MAIN); busca.addCategory(Intent.CATEGORY_LAU                  ResolveInfo mejor = null; int mejorPuntos = 0;
+                  Intent busca = new Intent(Intent.ACTION_MAIN); busca.addCategory(Intent.CATEGORY_LAUNCHER);                  ResolveInfo mejor = null; int mejorPuntos = 0;
                   for (ResolveInfo ri : getPackageManager().queryIntentActivities(busca, 0)) {
                       if (ri.activityInfo.packageName.equals(getPackageName())) continue;
                       String nombre = limpio(ri.loadLabel(getPackageManager()).toString());
